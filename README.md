@@ -45,8 +45,8 @@ On Linux, Rex itself has to run as a systemd user service, which
 `rex server install` sets up.
 
 > [!NOTE]
-> The macOS installer is new and hasn't been tried on a real Mac yet. If it
-> fails for you, please
+> The macOS installer is new. It is tested on a real Mac, but only with a stand-in
+> for Rex. If it fails for you, please
 > [open an issue](https://github.com/richardjypark/rex-tab-queue/issues) with the
 > log.
 

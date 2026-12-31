@@ -13,9 +13,9 @@ tmp=$(mktemp -d)
 label=io.github.richardjypark.rex-tab-queue
 # Found before HOME changes, which breaks the python3 of some version managers.
 python=$(python3 -c 'import sys; print(sys.executable)')
-cleanup() {
-  [[ -n $real ]] && launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
-  [[ -e $tmp/agent.pid ]] && kill "$(cat "$tmp/agent.pid")" 2>/dev/null
+cleanup() { # stops whatever a failed check left running
+  [[ -z $real ]] || launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+  [[ ! -e $tmp/agent.pid ]] || kill "$(cat "$tmp/agent.pid")" 2>/dev/null || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
