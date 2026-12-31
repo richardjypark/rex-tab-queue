@@ -19,7 +19,9 @@ case "$action" in
   install | remove) ;;
   *) echo "usage: $0 [remove]" >&2; exit 2 ;;
 esac
-rex=$(command -v rex) || die "can't find the rex command. Install Rex first: https://www.superlogical.com/rex"
+# Removing still has to stop the service when Rex is already gone.
+rex=$(command -v rex) || [[ $action == remove ]] ||
+  die "can't find the rex command. Install Rex first: https://www.superlogical.com/rex"
 
 # --- Linux -------------------------------------------------------------------
 
@@ -72,6 +74,12 @@ plist="$HOME/Library/LaunchAgents/$label.plist"
 log="$HOME/Library/Logs/$name.log"
 domain="gui/$(id -u)"
 
+# launchd can't tie an agent to Rex, so it retries while Rex is closed. Checking
+# for Rex first keeps those retries out of the log.
+# shellcheck disable=SC2016 # sh expands these, not this script
+agent='"$0" --autostart=false whoami >/dev/null 2>&1 || exit 1
+exec "$0" --autostart=false do "$1" --all "$2"'
+
 xml() { printf '<string>%s</string>' "$(printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g')"; }
 
 install_macos() {
@@ -86,11 +94,11 @@ install_macos() {
   <key>Label</key>$(xml "$label")
   <key>ProgramArguments</key>
   <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    $(xml "$agent")
     $(xml "$rex")
-    <string>--autostart=false</string>
-    <string>do</string>
     $(xml "$script")
-    <string>--all</string>
     $(xml "state=$state")
   </array>
   <key>RunAtLoad</key><true/>
@@ -135,8 +143,9 @@ if [[ $action == install ]]; then
 else
   "stop_$os"
   # The state holds the tabs' own names, so it goes only once they are back.
-  "$rex" --autostart=false "do" "$script" restore=true "state=$state" ||
+  if [[ -z $rex ]] || ! "$rex" --autostart=false "do" "$script" restore=true "state=$state"; then
     die "stopped, but couldn't put the tabs' names back. Start Rex, then run this again."
+  fi
   rm -f "$state" "$state.new"
   rmdir "$state_dir" 2>/dev/null || true
   echo "$name is removed. You can delete $dir."

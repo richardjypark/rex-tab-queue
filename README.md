@@ -135,10 +135,13 @@ folder.
 
 ```sh
 lua5.1 tests/queue_test.lua   # the numbering rules
+tests/install_test.sh         # the installer, with stand-ins for Rex and the system
 tests/live_test.sh            # the script against a temporary Rex server
 ```
 
-The live test needs Python 3. It never touches your own server or tabs.
+The last two need Python 3. None of them touch your own service, server, or tabs.
+GitHub runs the first two on every push. Run the live test yourself, because it
+needs Rex.
 
 ## More for Rex
 
