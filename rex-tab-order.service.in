@@ -1,0 +1,14 @@
+[Unit]
+Description=Number the Rex tabs that are waiting for you
+After=rex.service
+PartOf=rex.service
+
+[Service]
+ExecStart=/usr/bin/rex --autostart=false do "@DIR@/tab-order.lua" --all
+ExecStopPost=-/usr/bin/rex --autostart=false do "@DIR@/tab-order.lua" restore=true
+Restart=always
+RestartSec=2
+SuccessExitStatus=130
+
+[Install]
+WantedBy=rex.service

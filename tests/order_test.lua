@@ -1,0 +1,201 @@
+-- Run from the repository root: lua5.1 tests/order_test.lua
+package.path = "./?.lua;" .. package.path
+local order = require("lib.order")
+
+local tests, failed = {}, 0
+local function test(name, fn) tests[#tests + 1] = { name = name, fn = fn } end
+local function eq(got, want, what)
+  if got ~= want then
+    error(("%s: got %q, want %q"):format(what or "value", tostring(got), tostring(want)), 2)
+  end
+end
+
+-- A fake server: tabs in order, each with one block named after it.
+local function world(...)
+  local w = { state = order.new_state(), records = {}, windows = {}, writes = 0 }
+  for _, label in ipairs({ ... }) do
+    local n = #w.windows + 1
+    local id = ("window:%08d"):format(n)
+    w.windows[n] = {
+      session_id = "s", window_id = id, active = false, blocks = { "b" .. n },
+      label = label == "" and order.default_label(id) or label,
+    }
+  end
+  function w.report(n, state, id)
+    local block = "b" .. n
+    w.records[block] = w.records[block] or {}
+    return order.report(w.state, w.records[block], block, id or "", state)
+  end
+  function w.sync(seen)
+    local renames = order.plan(w.state, w.windows, seen or {}, function(_, block)
+      return "title of " .. block
+    end)
+    for _, r in ipairs(renames) do
+      for _, window in ipairs(w.windows) do
+        if window.window_id == r.window_id then window.label = r.label end
+      end
+      w.state.tabs[r.window_id] = r.tab
+      w.writes = w.writes + 1
+    end
+  end
+  function w.open(n)
+    for i, window in ipairs(w.windows) do window.active = i == n end
+    w.sync()
+  end
+  function w.labels()
+    local out = {}
+    for i, window in ipairs(w.windows) do out[i] = window.label end
+    return table.concat(out, "|")
+  end
+  return w
+end
+
+test("one waiting tab gets no number", function()
+  local w = world("a", "b")
+  w.report(1, "done"); w.sync()
+  eq(w.labels(), "a|b"); eq(w.writes, 0)
+end)
+
+test("numbers follow arrival, not tab position", function()
+  local w = world("a", "b", "c")
+  w.report(3, "done"); w.report(1, "blocked"); w.report(2, "error"); w.sync()
+  eq(w.labels(), "② a|③ b|① c")
+end)
+
+test("opening a tab moves the rest up, and the last number disappears", function()
+  local w = world("a", "b", "c", "d")
+  w.report(1, "done"); w.report(2, "done"); w.report(3, "done"); w.sync()
+  w.open(1); eq(w.labels(), "a|① b|② c|d")
+  w.open(2); eq(w.labels(), "a|b|c|d")
+  eq(next(w.state.tabs), nil, "tabs left")
+end)
+
+test("a tab opened and left between syncs is read", function()
+  local w = world("a", "b", "c")
+  for n = 1, 3 do w.report(n, "done") end
+  w.sync({ [w.windows[2].window_id] = true })
+  eq(w.labels(), "① a|b|② c")
+end)
+
+test("the tab you are on is never numbered", function()
+  local w = world("a", "b", "c")
+  w.open(1)
+  for n = 1, 3 do w.report(n, "done") end
+  w.sync(); eq(w.labels(), "a|① b|② c")
+end)
+
+test("working and idle clear a notification", function()
+  local w = world("a", "b", "c")
+  for n = 1, 3 do w.report(n, "blocked") end
+  w.sync(); w.report(1, "working"); w.sync()
+  eq(w.labels(), "a|① b|② c")
+end)
+
+test("repeating a status after it was read is not a new notification", function()
+  local w = world("a", "b", "c")
+  w.report(1, "done"); w.report(2, "done"); w.sync()
+  w.open(1); w.open(3)
+  eq(w.report(1, "done"), false); w.sync(); eq(w.labels(), "a|b|c")
+  w.report(1, "working"); w.report(1, "done"); w.sync()
+  eq(w.labels(), "② a|① b|c")
+end)
+
+test("a new status keeps the original place in line", function()
+  local w = world("a", "b")
+  w.report(1, "blocked"); w.report(2, "done"); w.report(1, "error"); w.sync()
+  eq(w.labels(), "① a|② b")
+end)
+
+test("a block waits until all of its records settle", function()
+  local w = world("a", "b")
+  w.report(1, "done"); w.report(1, "blocked", "task"); w.report(2, "done")
+  w.report(1, "working", "task"); w.sync(); eq(w.labels(), "① a|② b")
+  w.report(1, "idle"); w.sync(); eq(w.labels(), "a|b")
+end)
+
+test("a tab with several waiting panes gets its earliest number", function()
+  local w = world("a", "b")
+  w.windows[1].blocks = { "b1", "b3" }
+  w.report(3, "done"); w.report(2, "done"); w.report(1, "done"); w.sync()
+  eq(w.labels(), "① a|② b")
+end)
+
+test("an unnamed tab shows its title and becomes unnamed again", function()
+  local w = world("", "b", "c")
+  w.report(1, "done"); w.report(2, "done"); w.sync()
+  eq(w.labels(), "① title of b1|② b|c")
+  w.open(2); eq(w.labels(), "Window 00000001|b|c")
+end)
+
+test("a rename while numbered is kept", function()
+  local w = world("a", "", "c", "d")
+  for n = 1, 3 do w.report(n, "done") end
+  w.sync()
+  w.windows[1].label = "new"; w.windows[2].label = "② named"; w.sync()
+  eq(w.labels(), "① new|② named|③ c|d")
+  w.open(3); w.open(1); eq(w.labels(), "new|named|c|d")
+end)
+
+test("clearing the name while numbered makes the tab unnamed", function()
+  for _, cleared in ipairs({ "Window 00000001", "①" }) do
+    local w = world("a", "b", "c")
+    w.report(1, "done"); w.report(2, "done"); w.sync()
+    w.windows[1].label = cleared; w.sync(); eq(w.labels(), "① title of b1|② b|c")
+    w.open(2); eq(w.labels(), "Window 00000001|b|c")
+  end
+end)
+
+test("a crash between saving and renaming loses nothing", function()
+  local w = world("a", "", "c")
+  w.report(1, "done"); w.report(2, "done")
+  for _, r in ipairs(order.plan(w.state, w.windows, {}, function() return "t" end)) do
+    w.state.tabs[r.window_id] = r.tab
+  end
+  w.sync(); eq(w.labels(), "① a|② t|c")
+  w.open(1); eq(w.labels(), "a|Window 00000002|c")
+end)
+
+test("closed tabs and blocks are forgotten", function()
+  local w = world("a", "b", "c")
+  for n = 1, 3 do w.report(n, "done") end
+  w.sync(); table.remove(w.windows, 1); w.sync()
+  eq(w.labels(), "① b|② c"); eq(w.state.pending.b1, nil, "pending")
+  eq(w.state.tabs["window:00000001"], nil, "tab")
+end)
+
+test("nothing is written when nothing changed", function()
+  local w = world("a", "b")
+  w.report(1, "done"); w.report(2, "done"); w.sync(); w.sync(); eq(w.writes, 2)
+end)
+
+test("a name that already starts with a number is left alone", function()
+  local w = world("① mine", "b", "c")
+  w.report(2, "done"); w.report(1, "done"); w.sync()
+  eq(w.labels(), "② ① mine|① b|c")
+  w.open(3); w.open(2); eq(w.labels(), "① mine|b|c")
+end)
+
+test("long names are cut to the limit and restored in full", function()
+  local long = ("é"):rep(128)
+  local w = world(long, "b", "c")
+  w.report(1, "done"); w.report(2, "done"); w.sync()
+  eq(w.windows[1].label, "① " .. ("é"):rep(126))
+  w.open(2); eq(w.windows[1].label, long)
+end)
+
+test("titles lose control characters", function()
+  local w = world("", "b")
+  w.report(1, "done"); w.report(2, "done")
+  for _, r in ipairs(order.plan(w.state, w.windows, {}, function() return "\27a\tb\194\155 " end)) do
+    if r.window_id == "window:00000001" then eq(r.label, "① a b") end
+  end
+  eq(order.badge(20), "⑳"); eq(order.badge(21), "(21)")
+end)
+
+for _, t in ipairs(tests) do
+  local ok, err = pcall(t.fn)
+  if not ok then failed = failed + 1 end
+  print((ok and "ok    " or "FAIL  ") .. t.name .. (ok and "" or "\n      " .. tostring(err)))
+end
+print(("%d tests, %d failed"):format(#tests, failed))
+os.exit(failed == 0 and 0 or 1)

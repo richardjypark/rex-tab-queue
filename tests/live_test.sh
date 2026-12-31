@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Runs tab-order.lua against its own temporary Rex server. Your server and tabs
+# are not touched.
+set -euo pipefail
+unset REX_BLOCK REX_SERVER REX_CONFIG
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+sock="$tmp/s.sock"
+server_pid=""
+script_pid=""
+rx() { rex -S "unix://$sock" --autostart=false "$@"; }
+
+start_server() {
+  rex server run --listen "unix://$sock" --state-dir "$tmp/server" --config "$tmp/init.lua" \
+    >>"$tmp/server.log" 2>&1 &
+  server_pid=$!
+  for _ in $(seq 100); do rx whoami >/dev/null 2>&1 && return; sleep 0.1; done
+  echo "the test server didn't start"; cat "$tmp/server.log"; exit 1
+}
+start_script() {
+  : >"$tmp/script.log"
+  # Not through rx: $! would be a subshell, and killing it leaves rex running.
+  rex -S "unix://$sock" --autostart=false "do" "$root/tab-order.lua" --all \
+    "state=$tmp/state.json" >"$tmp/script.log" 2>&1 &
+  script_pid=$!
+  for _ in $(seq 100); do grep -q listening "$tmp/script.log" && return; sleep 0.05; done
+  echo "the script didn't start"; cat "$tmp/script.log"; exit 1
+}
+stop() { kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
+cleanup() {
+  [[ -n $script_pid ]] && stop "$script_pid"
+  [[ -n $server_pid ]] && stop "$server_pid"
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+labels() {
+  for s in "$@"; do rx session inspect "$s" --json; done |
+    python3 -c '
+import json, sys
+text, at, out, dec = sys.stdin.read(), 0, [], json.JSONDecoder()
+while text[at:].strip():
+    at += len(text[at:]) - len(text[at:].lstrip())
+    view, at = dec.raw_decode(text, at)
+    out += [w["label"] for w in view["windows"]]
+print("|".join(out))'
+}
+expect() { # expect WHAT WANT [SESSION...]
+  local what=$1 want=$2 got; shift 2
+  for _ in $(seq 60); do
+    got=$(labels "${@:-one}")
+    [[ $got == "$want" ]] && { echo "ok    $what"; return; }
+    sleep 0.05
+  done
+  printf 'FAIL  %s\n      got  %s\n      want %s\n' "$what" "$got" "$want"
+  cat "$tmp/script.log"; exit 1
+}
+tab() { # tab SESSION [NAME]: prints the new block's ID
+  rx window new -s "$1" ${2:+"$2"} --focus=false --json -- sh |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["block_ids"][0])'
+}
+status() { # status BLOCK STATE: reports STATE and waits until Rex has it
+  rx send -b "$1" --submit "printf '\\033]7501;state=$2:app=test\\033\\\\'" >/dev/null
+  for _ in $(seq 100); do
+    rx "do" -b "$1" com.superlogical.terminal.program_status --json |
+      grep -q "\"state\": \"$2\"" && return
+    sleep 0.05
+  done
+  echo "FAIL  block $1 never reported $2"; exit 1
+}
+open_tab() { rx window focus -s one "$1" >/dev/null; }
+
+: >"$tmp/init.lua"
+start_server
+rx new one --json >/dev/null
+rx window rename -s one 1 home >/dev/null
+a=$(tab one a); b=$(tab one b); c=$(tab one)
+c_name=$(labels one | cut -d'|' -f4)
+status "$c" "done"
+start_script
+
+expect "a status from before the start isn't numbered" "home|a|b|$c_name"
+status "$b" "done"; sleep 0.3
+expect "one waiting tab isn't numbered" "home|a|b|$c_name"
+status "$a" blocked
+expect "two waiting tabs are numbered by arrival" "home|② a|① b|$c_name"
+rx send -b "$c" --submit "printf '\\033]2;my title\\007'" >/dev/null
+status "$c" working; status "$c" error
+expect "an unnamed tab shows its title" "home|② a|① b|③ my title"
+rx window rename -s one 2 renamed >/dev/null
+expect "a rename keeps the number" "home|② renamed|① b|③ my title"
+
+kill -9 "$script_pid"; wait "$script_pid" 2>/dev/null || true
+start_script
+open_tab 3
+expect "numbers survive a crash, and opening a tab moves the rest up" \
+  "home|① renamed|b|② my title"
+
+rx new two --json >/dev/null
+rx window rename -s two 1 base >/dev/null
+d=$(tab two d); status "$d" "done"
+expect "numbers count across sessions" "home|① renamed|b|② my title|base|③ d" one two
+
+stop "$server_pid"
+for _ in $(seq 100); do kill -0 "$script_pid" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$script_pid" 2>/dev/null; then
+  echo "FAIL  the script exits when the server stops, so that systemd can restart it"; exit 1
+fi
+echo "ok    the script exits when the server stops"
+start_server; start_script
+expect "after a server restart, names left with a number are put back" \
+  "home|renamed|b|$c_name|base|d" one two
+
+status "$a" "done"; status "$d" "done"
+expect "new notifications are numbered again" "home|① renamed|b|$c_name|base|② d" one two
+
+stop "$script_pid"; script_pid=""
+rx "do" "$root/tab-order.lua" restore=true "state=$tmp/state.json"
+expect "restore puts every name back" "home|renamed|b|$c_name|base|d" one two
+echo "all live tests passed"
