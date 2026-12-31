@@ -1,0 +1,29 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1 shellcheck
+      - run: shellcheck install.sh tests/*.sh
+      - run: lua5.1 tests/queue_test.lua
+      - run: tests/install_test.sh
+
+  # Rex isn't installed here, so tests/live_test.sh has to be run by hand.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/install_test.sh
+      - run: tests/install_test.sh launchctl
