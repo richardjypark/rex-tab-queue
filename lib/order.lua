@@ -20,14 +20,19 @@ function M.is_attention(record_state)
   return ATTENTION[record_state] == true
 end
 
--- 1 to 20 become one character, U+2460 to U+2473.
+-- A keycap emoji is a digit, U+FE0F, and U+20E3. 12 is two of them.
+local KEYCAP = "\239\184\143\226\131\163"
+
 function M.badge(n)
-  if n <= 20 then return "\226\145" .. string.char(159 + n) end
-  return "(" .. n .. ")"
+  return (tostring(n):gsub("%d", "%0" .. KEYCAP))
 end
 
 local function strip_badge(label)
-  return label:match("^\226\145[\160-\179]%s*(.*)$") or label:match("^%(%d+%)%s*(.*)$") or label
+  local rest, found = label, 0
+  repeat
+    rest, found = rest:gsub("^%d" .. KEYCAP, "")
+  until found == 0
+  return rest == label and label or (rest:gsub("^%s+", ""))
 end
 
 -- Rex gives a tab without a name this label.

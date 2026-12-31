@@ -4,8 +4,8 @@ Numbers the [Rex](https://www.superlogical.com/rex/docs/) tabs that are waiting
 for you, in the order they started waiting:
 
 ```
-● ① api        waiting longest
-● ② web
+● 1️⃣ api        waiting longest
+● 2️⃣ web
   docs
 ```
 

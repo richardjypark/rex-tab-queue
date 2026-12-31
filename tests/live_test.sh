@@ -83,23 +83,23 @@ expect "a status from before the start isn't numbered" "home|a|b|$c_name"
 status "$b" "done"; sleep 0.3
 expect "one waiting tab isn't numbered" "home|a|b|$c_name"
 status "$a" blocked
-expect "two waiting tabs are numbered by arrival" "home|② a|① b|$c_name"
+expect "two waiting tabs are numbered by arrival" "home|2️⃣ a|1️⃣ b|$c_name"
 rx send -b "$c" --submit "printf '\\033]2;my title\\007'" >/dev/null
 status "$c" working; status "$c" error
-expect "an unnamed tab shows its title" "home|② a|① b|③ my title"
+expect "an unnamed tab shows its title" "home|2️⃣ a|1️⃣ b|3️⃣ my title"
 rx window rename -s one 2 renamed >/dev/null
-expect "a rename keeps the number" "home|② renamed|① b|③ my title"
+expect "a rename keeps the number" "home|2️⃣ renamed|1️⃣ b|3️⃣ my title"
 
 kill -9 "$script_pid"; wait "$script_pid" 2>/dev/null || true
 start_script
 open_tab 3
 expect "numbers survive a crash, and opening a tab moves the rest up" \
-  "home|① renamed|b|② my title"
+  "home|1️⃣ renamed|b|2️⃣ my title"
 
 rx new two --json >/dev/null
 rx window rename -s two 1 base >/dev/null
 d=$(tab two d); status "$d" "done"
-expect "numbers count across sessions" "home|① renamed|b|② my title|base|③ d" one two
+expect "numbers count across sessions" "home|1️⃣ renamed|b|2️⃣ my title|base|3️⃣ d" one two
 
 stop "$server_pid"
 for _ in $(seq 100); do kill -0 "$script_pid" 2>/dev/null || break; sleep 0.1; done
@@ -112,7 +112,7 @@ expect "after a server restart, names left with a number are put back" \
   "home|renamed|b|$c_name|base|d" one two
 
 status "$a" "done"; status "$d" "done"
-expect "new notifications are numbered again" "home|① renamed|b|$c_name|base|② d" one two
+expect "new notifications are numbered again" "home|1️⃣ renamed|b|$c_name|base|2️⃣ d" one two
 
 stop "$script_pid"; script_pid=""
 rx "do" "$root/tab-order.lua" restore=true "state=$tmp/state.json"
