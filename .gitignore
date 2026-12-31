@@ -1,0 +1,22 @@
+# Nothing in this project is generated, so these are the strays that editors,
+# operating systems, and local tools leave behind.
+
+# Saved tab names and logs, if you run the script with state= in this folder
+state.json
+state.json.new
+*.log
+
+# Secrets
+.env
+.env.*
+
+# Operating systems and editors
+.DS_Store
+*~
+*.swp
+.idea/
+.vscode/
+
+# Local agent settings
+.claude/
+CLAUDE.local.md

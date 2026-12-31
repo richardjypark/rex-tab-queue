@@ -1,7 +1,8 @@
 # rex-tab-queue
 
-Numbers the [Rex](https://www.superlogical.com/rex/docs/) tabs that are waiting
-for you, in the order they started waiting:
+A plugin for [Rex](https://www.superlogical.com/rex/docs/), the terminal
+multiplexer. It numbers the tabs that are waiting for you, in the order they
+started waiting:
 
 ```
 ● 1️⃣ api        waiting longest
@@ -9,30 +10,107 @@ for you, in the order they started waiting:
   docs
 ```
 
-Rex's apps draw the notification dot themselves and have no setting for what it
-looks like, so the number goes in the tab's name, next to the dot.
+When several coding agents finish or get stuck while you are elsewhere, Rex puts
+the same dot on each of their tabs. The numbers tell you which one to open first.
 
 - Numbers appear only while two or more tabs are waiting.
-- A tab waits when a program in it reports that it is done, blocked, or failed
-  ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status), which
-  Claude Code sends).
+- A tab waits when a program in it reports that it is done, blocked, or failed.
 - Opening a tab removes its number, and the rest move up. So does the program
   going back to work.
-- Every session on the server shares one sequence.
+- Every session on the server shares one queue.
+
+It works with any program that reports its status to the terminal through
+[OSC 7501](https://www.superlogical.com/rex/docs/build/program-status), such as
+Claude Code and Codex. [Are we OSC 7501 yet?](https://areweosc7501yet.com) lists
+the others.
 
 ## Install
 
-Needs Rex 1.1 running as the systemd user service `rex.service`.
+You need Rex 1.1 or later. Run this on the machine where the Rex server runs:
 
 ```sh
-./install.sh           # start now, and whenever Rex starts
-./install.sh remove    # stop, and put every tab's own name back
-journalctl --user -u rex-tab-queue
+git clone https://github.com/richardjypark/rex-tab-queue ~/.config/rex/plugins/rex-tab-queue
+~/.config/rex/plugins/rex-tab-queue/install.sh
 ```
 
-After changing the code, run `systemctl --user restart rex-tab-queue`. The
-service runs the files in this folder, so run `./install.sh` again if you move
-it. Don't run a second copy by hand while the service is running.
+There is nothing to add to `init.lua`. The installer sets up a small background
+service that starts with Rex:
+
+| System | Runs as | Log |
+| --- | --- | --- |
+| Linux | systemd user service `rex-tab-queue` | `journalctl --user -u rex-tab-queue` |
+| macOS | launchd agent `io.github.richardjypark.rex-tab-queue` | `~/Library/Logs/rex-tab-queue.log` |
+
+On Linux, Rex itself has to run as a systemd user service, which
+`rex server install` sets up.
+
+> [!NOTE]
+> The macOS installer is new and hasn't been tried on a real Mac yet. If it
+> fails for you, please
+> [open an issue](https://github.com/richardjypark/rex-tab-queue/issues) with the
+> log.
+
+On any other system, or to try it before you install the service, run it in a
+terminal until you press Ctrl+C. The second command then puts the tabs' own names
+back:
+
+```sh
+cd ~/.config/rex/plugins/rex-tab-queue
+rex do tab-queue.lua --all
+rex do tab-queue.lua restore=true
+```
+
+Don't do this while the service is running, because two copies would rename the
+same tabs.
+
+### Update
+
+```sh
+cd ~/.config/rex/plugins/rex-tab-queue && git pull && ./install.sh
+```
+
+### Remove
+
+This stops the service and puts every tab's own name back:
+
+```sh
+~/.config/rex/plugins/rex-tab-queue/install.sh remove
+rm -rf ~/.config/rex/plugins/rex-tab-queue
+```
+
+## How it works
+
+1. **A program reports its status.** When Claude Code finishes, it prints an
+   invisible OSC 7501 sequence that says `state=done`. Rex draws the dot and
+   sends out an event.
+2. **The script gives that terminal a ticket.** `tab-queue.lua` listens for
+   events from every session. The first time a terminal becomes done, blocked, or
+   failed, it gets the next ticket number. It keeps that ticket if its status
+   changes again before you look, so it doesn't lose its place.
+3. **Tickets become places in the queue.** The script drops the tickets of tabs
+   you have opened, sorts the rest, and numbers them 1, 2, 3. A tab with several
+   waiting panes uses its earliest ticket.
+4. **The script renames the tabs whose number changed.** Rex has no setting for
+   what the dot looks like, so the number goes in the tab's name, next to the dot.
+
+Each tab's own name is saved before it is changed, so a crash can't lose it.
+
+It runs in the background because Rex sends events only to
+[running scripts](https://www.superlogical.com/rex/docs/automate/lua-events), never
+to `init.lua`. Between events it does nothing.
+
+| File | What it does |
+| --- | --- |
+| `tab-queue.lua` | Listens to Rex, reads the tabs, and renames them |
+| `lib/queue.lua` | The numbering rules, which never call Rex |
+| `install.sh` | Sets up and removes the background service |
+
+### What it touches
+
+It makes no network requests of its own, and it doesn't read what is on your
+screen. It uses only tab names, terminal titles, and reported statuses, through
+the `rex` command. Outside its own folder it writes the service file, the log on
+macOS, and the saved names in `~/.local/state/rex-tab-queue/`.
 
 ## Limits
 
@@ -44,20 +122,35 @@ it. Don't run a second copy by hand while the service is running.
   different session.
 - A tab without a name of its own shows the program's title, fixed, while it has
   a number.
+- Tabs that were already waiting when the script started aren't numbered.
 - Only tabs on this server are numbered. Install it on other hosts separately.
+- It hasn't been tested alongside other plugins that rename tabs. Two of them
+  could keep rewriting each other's names.
 
-## How it works
+## Development
 
-`tab-queue.lua` runs under `rex do --all`. It listens for status and tab events,
-reads the current tabs, and renames the ones whose number changed.
-`lib/queue.lua` holds the numbering rules and never calls Rex.
-
-The original names are saved in `~/.local/state/rex-tab-queue/state.json` before
-each rename, so a crash can't lose one.
-
-## Tests
+The service runs the files in this folder, wherever you cloned it. After changing
+the code, run `./install.sh` again to restart it. Do the same if you move the
+folder.
 
 ```sh
 lua5.1 tests/queue_test.lua   # the numbering rules
 tests/live_test.sh            # the script against a temporary Rex server
 ```
+
+The live test needs Python 3. It never touches your own server or tabs.
+
+## More for Rex
+
+- [Rex plugin marketplace](https://rexpluginmarketplace.com) and the
+  [registry](https://github.com/bedirhangull/rex-plugin-registry) behind it
+- [awesome-rex](https://github.com/beejmaxx/awesome-rex), a list of tools, plugins,
+  and integrations
+- [Rex documentation](https://www.superlogical.com/rex/docs/)
+
+This is a community project. It isn't affiliated with or endorsed by
+Superlogical, who make Rex.
+
+## License
+
+[MIT](LICENSE)
