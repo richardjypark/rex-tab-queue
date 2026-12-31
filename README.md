@@ -1,4 +1,4 @@
-# rex-tab-order
+# rex-tab-queue
 
 Numbers the [Rex](https://www.superlogical.com/rex/docs/) tabs that are waiting
 for you, in the order they started waiting:
@@ -27,10 +27,10 @@ Needs Rex 1.1 running as the systemd user service `rex.service`.
 ```sh
 ./install.sh           # start now, and whenever Rex starts
 ./install.sh remove    # stop, and put every tab's own name back
-journalctl --user -u rex-tab-order
+journalctl --user -u rex-tab-queue
 ```
 
-After changing the code, run `systemctl --user restart rex-tab-order`. The
+After changing the code, run `systemctl --user restart rex-tab-queue`. The
 service runs the files in this folder, so run `./install.sh` again if you move
 it. Don't run a second copy by hand while the service is running.
 
@@ -48,16 +48,16 @@ it. Don't run a second copy by hand while the service is running.
 
 ## How it works
 
-`tab-order.lua` runs under `rex do --all`. It listens for status and tab events,
+`tab-queue.lua` runs under `rex do --all`. It listens for status and tab events,
 reads the current tabs, and renames the ones whose number changed.
-`lib/order.lua` holds the numbering rules and never calls Rex.
+`lib/queue.lua` holds the numbering rules and never calls Rex.
 
-The original names are saved in `~/.local/state/rex-tab-order/state.json` before
+The original names are saved in `~/.local/state/rex-tab-queue/state.json` before
 each rename, so a crash can't lose one.
 
 ## Tests
 
 ```sh
-lua5.1 tests/order_test.lua   # the numbering rules
+lua5.1 tests/queue_test.lua   # the numbering rules
 tests/live_test.sh            # the script against a temporary Rex server
 ```

@@ -4,8 +4,8 @@ After=rex.service
 PartOf=rex.service
 
 [Service]
-ExecStart=/usr/bin/rex --autostart=false do "@DIR@/tab-order.lua" --all
-ExecStopPost=-/usr/bin/rex --autostart=false do "@DIR@/tab-order.lua" restore=true
+ExecStart=/usr/bin/rex --autostart=false do "@DIR@/tab-queue.lua" --all
+ExecStopPost=-/usr/bin/rex --autostart=false do "@DIR@/tab-queue.lua" restore=true
 Restart=always
 RestartSec=2
 SuccessExitStatus=130

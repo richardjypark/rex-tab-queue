@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs tab-order.lua against its own temporary Rex server. Your server and tabs
+# Runs tab-queue.lua against its own temporary Rex server. Your server and tabs
 # are not touched.
 set -euo pipefail
 unset REX_BLOCK REX_SERVER REX_CONFIG
@@ -20,7 +20,7 @@ start_server() {
 start_script() {
   : >"$tmp/script.log"
   # Not through rx: $! would be a subshell, and killing it leaves rex running.
-  rex -S "unix://$sock" --autostart=false "do" "$root/tab-order.lua" --all \
+  rex -S "unix://$sock" --autostart=false "do" "$root/tab-queue.lua" --all \
     "state=$tmp/state.json" >"$tmp/script.log" 2>&1 &
   script_pid=$!
   for _ in $(seq 100); do grep -q listening "$tmp/script.log" && return; sleep 0.05; done
@@ -115,6 +115,6 @@ status "$a" "done"; status "$d" "done"
 expect "new notifications are numbered again" "home|1️⃣ renamed|b|$c_name|base|2️⃣ d" one two
 
 stop "$script_pid"; script_pid=""
-rx "do" "$root/tab-order.lua" restore=true "state=$tmp/state.json"
+rx "do" "$root/tab-queue.lua" restore=true "state=$tmp/state.json"
 expect "restore puts every name back" "home|renamed|b|$c_name|base|d" one two
 echo "all live tests passed"

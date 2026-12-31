@@ -1,6 +1,6 @@
--- Run from the repository root: lua5.1 tests/order_test.lua
+-- Run from the repository root: lua5.1 tests/queue_test.lua
 package.path = "./?.lua;" .. package.path
-local order = require("lib.order")
+local queue = require("lib.queue")
 
 local tests, failed = {}, 0
 local function test(name, fn) tests[#tests + 1] = { name = name, fn = fn } end
@@ -12,22 +12,22 @@ end
 
 -- A fake server: tabs in order, each with one block named after it.
 local function world(...)
-  local w = { state = order.new_state(), records = {}, windows = {}, writes = 0 }
+  local w = { state = queue.new_state(), records = {}, windows = {}, writes = 0 }
   for _, label in ipairs({ ... }) do
     local n = #w.windows + 1
     local id = ("window:%08d"):format(n)
     w.windows[n] = {
       session_id = "s", window_id = id, active = false, blocks = { "b" .. n },
-      label = label == "" and order.default_label(id) or label,
+      label = label == "" and queue.default_label(id) or label,
     }
   end
   function w.report(n, state, id)
     local block = "b" .. n
     w.records[block] = w.records[block] or {}
-    return order.report(w.state, w.records[block], block, id or "", state)
+    return queue.report(w.state, w.records[block], block, id or "", state)
   end
   function w.sync(seen)
-    local renames = order.plan(w.state, w.windows, seen or {}, function(_, block)
+    local renames = queue.plan(w.state, w.windows, seen or {}, function(_, block)
       return "title of " .. block
     end)
     for _, r in ipairs(renames) do
@@ -148,7 +148,7 @@ end)
 test("a crash between saving and renaming loses nothing", function()
   local w = world("a", "", "c")
   w.report(1, "done"); w.report(2, "done")
-  for _, r in ipairs(order.plan(w.state, w.windows, {}, function() return "t" end)) do
+  for _, r in ipairs(queue.plan(w.state, w.windows, {}, function() return "t" end)) do
     w.state.tabs[r.window_id] = r.tab
   end
   w.sync(); eq(w.labels(), "1️⃣ a|2️⃣ t|c")
@@ -186,13 +186,13 @@ end)
 test("titles lose control characters", function()
   local w = world("", "b")
   w.report(1, "done"); w.report(2, "done")
-  for _, r in ipairs(order.plan(w.state, w.windows, {}, function() return "\27a\tb\194\155 " end)) do
+  for _, r in ipairs(queue.plan(w.state, w.windows, {}, function() return "\27a\tb\194\155 " end)) do
     if r.window_id == "window:00000001" then eq(r.label, "1️⃣ a b") end
   end
 end)
 
 test("ten and up use one keycap per digit, and strip cleanly", function()
-  eq(order.badge(9), "9️⃣"); eq(order.badge(12), "1️⃣2️⃣")
+  eq(queue.badge(9), "9️⃣"); eq(queue.badge(12), "1️⃣2️⃣")
   local names = {}
   for n = 1, 12 do names[n] = "t" .. n end
   names[13] = "last"

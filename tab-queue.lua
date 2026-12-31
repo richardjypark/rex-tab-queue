@@ -1,11 +1,11 @@
 -- Numbers the tabs that are waiting for you, oldest first, while two or more
 -- are waiting.
 --
---   rex do tab-order.lua --all                run until stopped
---   rex do tab-order.lua restore=true         put every tab's own name back
---   rex do tab-order.lua --all state=FILE     keep the state in FILE
+--   rex do tab-queue.lua --all                run until stopped
+--   rex do tab-queue.lua restore=true         put every tab's own name back
+--   rex do tab-queue.lua --all state=FILE     keep the state in FILE
 
-local order = require("lib.order")
+local queue = require("lib.queue")
 
 local SYNC_DELAY = 0.05 -- seconds, so that a burst of events is one update
 
@@ -13,20 +13,20 @@ local function state_path()
   if rex.args.state then return rex.args.state end
   local base = os.getenv("XDG_STATE_HOME")
   if not base or base == "" then base = rex.fs.home_dir() .. "/.local/state" end
-  return base .. "/rex-tab-order/state.json"
+  return base .. "/rex-tab-queue/state.json"
 end
 
 local path = state_path()
 
 local function load_state()
   local file = io.open(path, "r")
-  if not file then return order.new_state() end
+  if not file then return queue.new_state() end
   local text = file:read("*a")
   file:close()
   local saved, err = rex.json.decode(text)
   if type(saved) ~= "table" or type(saved.seq) ~= "number" then
     rex.log("warn", "ignoring unreadable state in " .. path .. ": " .. tostring(err))
-    return order.new_state()
+    return queue.new_state()
   end
   return { seq = saved.seq, pending = saved.pending or {}, tabs = saved.tabs or {} }
 end
@@ -111,7 +111,7 @@ local function sync()
   local windows, terminals = read_windows()
   local opened = seen
   seen = {}
-  apply(order.plan(state, windows, opened, function(_, block_id)
+  apply(queue.plan(state, windows, opened, function(_, block_id)
     local result = terminals[block_id] and block_call(terminals[block_id], "title")
     return result and result.title
   end))
@@ -150,14 +150,14 @@ end
 
 rex.on("terminal.program_status_changed", function(ctx, ev)
   local changed =
-    order.report(state, records_of(ctx.block_id), ctx.block_id, ev.id or "", ev.record.state)
+    queue.report(state, records_of(ctx.block_id), ctx.block_id, ev.id or "", ev.record.state)
   if changed then schedule() end
 end)
 
 rex.on("terminal.program_status_removed", function(ctx, ev)
   local block_records = records_of(ctx.block_id)
   for _, id in ipairs(ev.ids or {}) do block_records[id] = nil end
-  if order.settle(state, block_records, ctx.block_id) then schedule() end
+  if queue.settle(state, block_records, ctx.block_id) then schedule() end
 end)
 
 rex.on("active_window_changed", function(_, ev)
@@ -183,6 +183,6 @@ for block_id, block in pairs(terminals) do
   end
 end
 for block_id in pairs(state.pending) do
-  order.settle(state, records_of(block_id), block_id)
+  queue.settle(state, records_of(block_id), block_id)
 end
 sync()

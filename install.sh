@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: ./install.sh [remove]
-# Runs tab-order.lua as a systemd user service that starts and stops with Rex.
+# Runs tab-queue.lua as a systemd user service that starts and stops with Rex.
 set -euo pipefail
-name=rex-tab-order.service
+name=rex-tab-queue.service
 dir=$(cd "$(dirname "$0")" && pwd)
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
