@@ -31,12 +31,17 @@ local function load_state()
   return { seq = saved.seq, pending = saved.pending or {}, tabs = saved.tabs or {} }
 end
 
+local saved_text
+
 -- Written to a new file and renamed, so that a crash never leaves half a file.
 local function save_state(state)
+  local text = assert(rex.json.encode(state))
+  if text == saved_text then return end
   local file = assert(io.open(path .. ".new", "w"))
-  assert(file:write(assert(rex.json.encode(state))))
+  assert(file:write(text))
   assert(file:close())
   assert(os.rename(path .. ".new", path))
+  saved_text = text
 end
 
 local function call(method, args)
@@ -53,6 +58,30 @@ local function block_call(block, method)
 end
 
 local TERMINAL = "com.superlogical.terminal"
+
+-- Returns session ID -> true for the sessions that are on someone's screen. An
+-- app asks for a terminal's size each time it shows the terminal, so the newest
+-- request of each connected client tells which session it shows.
+local function sessions_on_screen(terminals)
+  local newest = {}
+  for _, client in ipairs(call("client.list").clients or {}) do
+    if client.connection_state ~= "lost" then newest[client.client_id] = { at = "" } end
+  end
+  for _, block in pairs(terminals) do
+    local size = block_call(block, "size")
+    for _, request in ipairs(size and size.desired or {}) do
+      local last = newest[request.client_id]
+      if last and request.updated_at > last.at then
+        last.at, last.session_id = request.updated_at, block.session_id
+      end
+    end
+  end
+  local on_screen = {}
+  for _, last in pairs(newest) do
+    if last.session_id then on_screen[last.session_id] = true end
+  end
+  return on_screen
+end
 
 -- Raises an error if any session can't be read, because a plan made from part
 -- of the server would forget the tabs it can't see.
@@ -78,10 +107,14 @@ local function read_windows()
         session_id = session.session_id,
         window_id = window.window_id,
         label = window.label or "",
-        active = window.window_id == view.active_window_id,
+        viewed = window.window_id == view.active_window_id,
         blocks = blocks,
       }
     end
+  end
+  local on_screen = sessions_on_screen(terminals)
+  for _, window in ipairs(windows) do
+    window.viewed = window.viewed and on_screen[window.session_id] == true
   end
   return windows, terminals
 end
@@ -168,9 +201,31 @@ end)
 
 rex.on("block_closed", function(_, ev) records[ev.block_id] = nil end)
 
--- Covers tabs that are renamed or closed, and panes that move between tabs.
-rex.on("session_view_changed", function()
-  if tracking() then schedule() end
+-- These cover tabs that are renamed or closed, panes that move between tabs, and
+-- an app that shows another session or is back after a lost connection.
+for _, event in ipairs({
+  "session_view_changed", "terminal.size_changed", "client_connection_changed",
+}) do
+  rex.on(event, function()
+    if tracking() then schedule() end
+  end)
+end
+
+-- Answers init.lua, which runs in another Rex server when the app is on another
+-- machine, and finds this script by its label.
+call("client.set_label", { label = "rex-tab-queue" })
+rex.on("client_perform_requested", function(_, ev)
+  local answer = { call_id = ev.call_id }
+  if ev.action == "next" then
+    local first = queue.first(state, (read_windows()))
+    if first then
+      call("session.focus_block", { session_id = first.session_id, block_id = first.block_id })
+    end
+    answer.result = first or false
+  else
+    answer.error = { code = "not_supported", message = "the only action is next" }
+  end
+  call("client.reply", answer)
 end)
 
 -- Statuses reported before this script started are known but not numbered,

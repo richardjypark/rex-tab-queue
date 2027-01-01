@@ -94,10 +94,26 @@ local function own_name(tab, window)
   return { auto = tab.auto and base == tab.base, base = base }
 end
 
+-- Finds the tab that has waited longest, even when it is the only one and has no
+-- number. Returns { session_id, window_id, block_id }, or nil if none waits.
+function M.first(state, windows)
+  local first, first_seq
+  for _, window in ipairs(windows) do
+    for _, block_id in ipairs(window.blocks) do
+      local seq = state.pending[block_id]
+      if seq and not window.viewed and (not first or seq < first_seq) then
+        first_seq = seq
+        first = { session_id = window.session_id, window_id = window.window_id, block_id = block_id }
+      end
+    end
+  end
+  return first
+end
+
 -- Works out every label that has to change.
 --
--- windows  every window on the server: { session_id, window_id, label, active,
---          blocks = { block IDs } }
+-- windows  every window on the server: { session_id, window_id, label, viewed,
+--          blocks = { block IDs } }. viewed means that it is on a screen now.
 -- seen     window ID -> true for tabs opened since the last call
 -- title_of function(window, block_id) giving a terminal's title
 --
@@ -110,7 +126,7 @@ function M.plan(state, windows, seen, title_of)
     local first, first_block
     for _, block_id in ipairs(window.blocks) do
       placed[block_id] = true
-      if window.active or seen[window.window_id] then state.pending[block_id] = nil end
+      if window.viewed or seen[window.window_id] then state.pending[block_id] = nil end
       local seq = state.pending[block_id]
       if seq and (not first or seq < first) then first, first_block = seq, block_id end
     end

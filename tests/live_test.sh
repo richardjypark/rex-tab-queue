@@ -8,6 +8,7 @@ tmp=$(mktemp -d)
 sock="$tmp/s.sock"
 server_pid=""
 script_pid=""
+app_pid=""
 rx() { rex -S "unix://$sock" --autostart=false "$@"; }
 
 start_server() {
@@ -26,8 +27,19 @@ start_script() {
   for _ in $(seq 100); do grep -q listening "$tmp/script.log" && return; sleep 0.05; done
   echo "the script didn't start"; cat "$tmp/script.log"; exit 1
 }
+start_app() { # start_app SESSION: a stand-in for the Rex app, showing SESSION
+  : >"$tmp/app.log"
+  rex -S "unix://$sock" --autostart=false "do" "$root/tests/app.lua" --all "show=$1" \
+    >"$tmp/app.log" 2>&1 &
+  app_pid=$!
+  for _ in $(seq 100); do grep -q listening "$tmp/app.log" && return; sleep 0.05; done
+  echo "the stand-in app didn't start"; cat "$tmp/app.log"; exit 1
+}
+jump() { rx -C test-app "do" tab_queue_next >/dev/null; }
+shown() { tail -n 1 "$tmp/app.log"; }
 stop() { kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
 cleanup() {
+  [[ -n $app_pid ]] && stop "$app_pid"
   [[ -n $script_pid ]] && stop "$script_pid"
   [[ -n $server_pid ]] && stop "$server_pid"
   rm -rf "$tmp"
@@ -59,6 +71,11 @@ tab() { # tab SESSION [NAME]: prints the new block's ID
   rx window new -s "$1" ${2:+"$2"} --focus=false --json -- sh |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["block_ids"][0])'
 }
+block() { # block SESSION TAB: prints the ID of the tab's first block
+  rx api call session.view -s "$1" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["windows"][int(sys.argv[1]) - 1]["layers"][0]["blocks"][0]["block_id"])' "$2"
+}
 status() { # status BLOCK STATE: reports STATE and waits until Rex has it
   rx send -b "$1" --submit "printf '\\033]7501;state=$2:app=test\\033\\\\'" >/dev/null
   for _ in $(seq 100); do
@@ -70,7 +87,8 @@ status() { # status BLOCK STATE: reports STATE and waits until Rex has it
 }
 open_tab() { rx window focus -s one "$1" >/dev/null; }
 
-: >"$tmp/init.lua"
+mkdir "$tmp/plugins"; ln -s "$root" "$tmp/plugins/rex-tab-queue"
+echo 'require("plugins.rex-tab-queue").setup({ key = "cmd+shift+j" })' >"$tmp/init.lua"
 start_server
 rx new one --json >/dev/null
 rx window rename -s one 1 home >/dev/null
@@ -114,7 +132,39 @@ expect "after a server restart, names left with a number are put back" \
 status "$a" "done"; status "$d" "done"
 expect "new notifications are numbered again" "home|1️⃣ renamed|b|$c_name|base|2️⃣ d" one two
 
+# From here on an app is connected, and shows one session at a time.
+start_app one
+status "$a" working; status "$d" working
+expect "nothing waits" "home|renamed|b|$c_name|base|d" one two
+two=$(block two 1)
+rx window focus -s two 1 >/dev/null
+status "$two" "done"; status "$a" "done"
+expect "the selected tab of a session you aren't looking at is numbered" \
+  "home|2️⃣ renamed|b|$c_name|1️⃣ base|d" one two
+home=$(block one 1)
+rx window focus -s one 1 >/dev/null
+status "$home" "done"
+expect "the tab you are looking at isn't" \
+  "home|2️⃣ renamed|b|$c_name|1️⃣ base|d" one two
+jump
+expect "the jump action opens the tab that waited longest, in its session" \
+  "home|renamed|b|$c_name|base|d" one two
+[[ $(shown) == "showing two: base" ]] || { echo "FAIL  the app is $(shown)"; exit 1; }
+status "$home" working; status "$home" "done"; status "$d" "done"
+expect "the session you left is numbered too" \
+  "2️⃣ home|1️⃣ renamed|b|$c_name|base|3️⃣ d" one two
+jump
+[[ $(shown) == "showing one: renamed" ]] || { echo "FAIL  the app is $(shown)"; exit 1; }
+expect "jumping again opens the next one" "1️⃣ home|renamed|b|$c_name|base|2️⃣ d" one two
+stop "$app_pid"; app_pid=""
+status "$a" working; status "$a" "done"
+expect "no tab counts as looked at once the app is gone" \
+  "1️⃣ home|3️⃣ renamed|b|$c_name|base|2️⃣ d" one two
+
 stop "$script_pid"; script_pid=""
+if jump 2>"$tmp/jump.log"; then echo "FAIL  jumping without the script should fail"; exit 1; fi
+grep -q "isn't running" "$tmp/jump.log" || { echo "FAIL  $(cat "$tmp/jump.log")"; exit 1; }
+echo "ok    jumping says so when the script isn't running"
 rx "do" "$root/tab-queue.lua" restore=true "state=$tmp/state.json"
 expect "restore puts every name back" "home|renamed|b|$c_name|base|d" one two
 echo "all live tests passed"

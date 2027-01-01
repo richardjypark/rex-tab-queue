@@ -17,7 +17,7 @@ local function world(...)
     local n = #w.windows + 1
     local id = ("window:%08d"):format(n)
     w.windows[n] = {
-      session_id = "s", window_id = id, active = false, blocks = { "b" .. n },
+      session_id = "s", window_id = id, viewed = false, blocks = { "b" .. n },
       label = label == "" and queue.default_label(id) or label,
     }
   end
@@ -39,7 +39,7 @@ local function world(...)
     end
   end
   function w.open(n)
-    for i, window in ipairs(w.windows) do window.active = i == n end
+    for i, window in ipairs(w.windows) do window.viewed = i == n end
     w.sync()
   end
   function w.labels()
@@ -68,6 +68,27 @@ test("opening a tab moves the rest up, and the last number disappears", function
   w.open(1); eq(w.labels(), "a|1️⃣ b|2️⃣ c|d")
   w.open(2); eq(w.labels(), "a|b|c|d")
   eq(next(w.state.tabs), nil, "tabs left")
+end)
+
+test("the selected tab of a session that nobody is looking at is numbered", function()
+  local w = world("a", "b", "c")
+  w.windows[2].session_id, w.windows[3].session_id = "s2", "s3"
+  w.open(1)
+  w.report(3, "done"); w.report(2, "done"); w.sync()
+  eq(w.labels(), "a|2️⃣ b|1️⃣ c")
+end)
+
+test("the first tab is the one that has waited longest", function()
+  local w = world("a", "b", "c")
+  eq(queue.first(w.state, w.windows), nil)
+  w.windows[2].blocks = { "b4", "b2" }
+  w.report(2, "done"); w.sync(); eq(w.labels(), "a|b|c")
+  eq(queue.first(w.state, w.windows).block_id, "b2", "alone, so without a number")
+  w.report(1, "done"); w.report(4, "done"); w.sync(); eq(w.labels(), "2️⃣ a|1️⃣ b|c")
+  local first = queue.first(w.state, w.windows)
+  eq(first.window_id, w.windows[2].window_id); eq(first.block_id, "b2")
+  w.windows[2].viewed = true
+  eq(queue.first(w.state, w.windows).block_id, "b1", "b is on screen")
 end)
 
 test("a tab opened and left between syncs is read", function()
